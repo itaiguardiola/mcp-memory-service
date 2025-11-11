@@ -942,9 +942,9 @@ class HybridMemoryStorage(MemoryStorage):
 
         return stats
 
-    async def get_all_tags_with_counts(self) -> List[Dict[str, Any]]:
-        """Get all tags with their usage counts from primary storage."""
-        return await self.primary.get_all_tags_with_counts()
+    async def get_all_tags_with_counts(self, start_timestamp: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Get all tags with their usage counts from primary storage, optionally filtered by time period."""
+        return await self.primary.get_all_tags_with_counts(start_timestamp=start_timestamp)
 
     async def get_all_tags(self) -> List[str]:
         """Get all unique tags from primary storage."""

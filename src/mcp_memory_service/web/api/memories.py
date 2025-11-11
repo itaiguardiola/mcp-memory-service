@@ -31,6 +31,7 @@ from ...utils.hashing import generate_content_hash
 from ...config import INCLUDE_HOSTNAME, OAUTH_ENABLED
 from ..dependencies import get_storage, get_memory_service
 from ..sse import sse_manager, create_memory_stored_event, create_memory_deleted_event
+from ..cache import invalidate_query_cache
 
 # OAuth authentication imports (conditional)
 if OAUTH_ENABLED or TYPE_CHECKING:
@@ -171,6 +172,13 @@ async def store_memory(
         )
 
         if result["success"]:
+            # Invalidate query cache since new memory was added
+            try:
+                invalidated = invalidate_query_cache()
+                logger.debug(f"Invalidated {invalidated} cached queries after memory creation")
+            except Exception as e:
+                logger.warning(f"Failed to invalidate query cache: {e}")
+
             # Broadcast SSE event for successful memory storage
             try:
                 # Handle both single memory and chunked responses
@@ -301,7 +309,15 @@ async def delete_memory(
     """
     try:
         success, message = await storage.delete(content_hash)
-        
+
+        # Invalidate query cache if deletion was successful
+        if success:
+            try:
+                invalidated = invalidate_query_cache()
+                logger.debug(f"Invalidated {invalidated} cached queries after memory deletion")
+            except Exception as e:
+                logger.warning(f"Failed to invalidate query cache: {e}")
+
         # Broadcast SSE event for memory deletion
         try:
             event = create_memory_deleted_event(content_hash, success)
@@ -366,6 +382,13 @@ async def update_memory(
         )
 
         if success:
+            # Invalidate query cache after successful update
+            try:
+                invalidated = invalidate_query_cache()
+                logger.debug(f"Invalidated {invalidated} cached queries after memory update")
+            except Exception as e:
+                logger.warning(f"Failed to invalidate query cache: {e}")
+
             # Get the updated memory
             updated_memory = await storage.get_by_hash(content_hash)
 

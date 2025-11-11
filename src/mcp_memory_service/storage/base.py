@@ -251,6 +251,18 @@ class MemoryStorage(ABC):
     async def get_all_tags(self) -> List[str]:
         """Get all unique tags in the storage. Override for specific implementations."""
         return []
+
+    async def get_all_tags_with_counts(self, start_timestamp: Optional[float] = None) -> List[Dict[str, Any]]:
+        """
+        Get all tags with their usage counts, optionally filtered by time period.
+
+        Args:
+            start_timestamp: Optional Unix timestamp (in seconds) to filter memories created after this time
+
+        Returns:
+            List of dictionaries with 'tag' and 'count' keys, sorted by count descending
+        """
+        return []
     
     async def get_recent_memories(self, n: int = 10) -> List[Memory]:
         """Get n most recent memories. Override for specific implementations."""

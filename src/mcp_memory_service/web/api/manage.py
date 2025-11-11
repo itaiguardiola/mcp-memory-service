@@ -322,3 +322,145 @@ async def perform_system_operation(
     except Exception as e:
         logger.error(f"System operation {operation} failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"System operation failed: {str(e)}")
+
+
+# New Batch Operations for UI Selections
+
+
+class BatchDeleteByHashRequest(BaseModel):
+    """Request model for batch delete by content hashes."""
+    hashes: List[str] = Field(..., description="List of content hashes to delete", min_items=1, max_items=100)
+
+
+class BatchTagUpdateRequest(BaseModel):
+    """Request model for batch tag updates."""
+    hashes: List[str] = Field(..., description="List of content hashes to update", min_items=1, max_items=100)
+    add_tags: Optional[List[str]] = Field(None, description="Tags to add to all selected memories")
+    remove_tags: Optional[List[str]] = Field(None, description="Tags to remove from all selected memories")
+
+
+@router.post("/batch/delete", response_model=BulkOperationResponse, tags=["management"])
+async def batch_delete_by_hash(
+    request: BatchDeleteByHashRequest,
+    storage: MemoryStorage = Depends(get_storage),
+    user: AuthenticationResult = Depends(require_write_access) if OAUTH_ENABLED else None
+):
+    """
+    Delete multiple memories by their content hashes.
+
+    Useful for UI batch operations where users select specific memories to delete.
+    Limited to 100 hashes per request to prevent performance issues.
+    """
+    try:
+        deleted_count = 0
+        failed_count = 0
+        errors = []
+
+        for content_hash in request.hashes:
+            try:
+                success, message = await storage.delete(content_hash)
+                if success:
+                    deleted_count += 1
+                else:
+                    failed_count += 1
+                    errors.append(f"{content_hash[:8]}: {message}")
+            except Exception as e:
+                failed_count += 1
+                errors.append(f"{content_hash[:8]}: {str(e)}")
+
+        # Build response message
+        message_parts = [f"Successfully deleted {deleted_count} memories"]
+        if failed_count > 0:
+            error_summary = ", ".join(errors[:3])
+            if len(errors) > 3:
+                error_summary += f" (+{len(errors) - 3} more)"
+            message_parts.append(f"Failed to delete {failed_count} memories: {error_summary}")
+
+        return BulkOperationResponse(
+            success=deleted_count > 0,
+            message=". ".join(message_parts),
+            affected_count=deleted_count,
+            operation="batch_delete_by_hash"
+        )
+
+    except Exception as e:
+        logger.error(f"Batch delete by hash failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Batch delete failed: {str(e)}")
+
+
+@router.post("/batch/update-tags", response_model=BulkOperationResponse, tags=["management"])
+async def batch_update_tags(
+    request: BatchTagUpdateRequest,
+    storage: MemoryStorage = Depends(get_storage),
+    user: AuthenticationResult = Depends(require_write_access) if OAUTH_ENABLED else None
+):
+    """
+    Update tags for multiple memories.
+
+    Supports adding and/or removing tags from selected memories.
+    Limited to 100 memories per request.
+    """
+    try:
+        if not request.add_tags and not request.remove_tags:
+            raise HTTPException(status_code=400, detail="Must specify either add_tags or remove_tags")
+
+        updated_count = 0
+        failed_count = 0
+        errors = []
+
+        for content_hash in request.hashes:
+            try:
+                # Get current memory
+                memory = await storage.get_by_hash(content_hash)
+                if not memory:
+                    failed_count += 1
+                    errors.append(f"{content_hash[:8]}: Memory not found")
+                    continue
+
+                # Update tags
+                current_tags = set(memory.tags or [])
+
+                if request.add_tags:
+                    current_tags.update(request.add_tags)
+
+                if request.remove_tags:
+                    current_tags.difference_update(request.remove_tags)
+
+                # Update memory
+                updates = {"tags": list(current_tags)}
+                success, message = await storage.update_memory_metadata(
+                    content_hash=content_hash,
+                    updates=updates,
+                    preserve_timestamps=True
+                )
+
+                if success:
+                    updated_count += 1
+                else:
+                    failed_count += 1
+                    errors.append(f"{content_hash[:8]}: {message}")
+
+            except Exception as e:
+                failed_count += 1
+                errors.append(f"{content_hash[:8]}: {str(e)}")
+
+        # Build response message
+        message_parts = [f"Successfully updated tags for {updated_count} memories"]
+        if failed_count > 0:
+            error_summary = ", ".join(errors[:3])
+            if len(errors) > 3:
+                error_summary += f" (+{len(errors) - 3} more)"
+            message_parts.append(f"Failed to update {failed_count} memories: {error_summary}")
+
+        return BulkOperationResponse(
+            success=updated_count > 0,
+            message=". ".join(message_parts),
+            affected_count=updated_count,
+            operation="batch_update_tags"
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Batch tag update failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Batch tag update failed: {str(e)}")

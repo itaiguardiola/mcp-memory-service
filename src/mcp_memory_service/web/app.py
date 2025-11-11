@@ -24,10 +24,11 @@ import os
 from contextlib import asynccontextmanager
 from typing import Optional, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from slowapi.errors import RateLimitExceeded
 
 from .. import __version__
 from ..config import (
@@ -41,6 +42,7 @@ from ..config import (
     OAUTH_ENABLED
 )
 from .dependencies import set_storage, get_storage, create_storage_backend
+from .rate_limiter import get_rate_limiter
 from .api.health import router as health_router
 from .api.memories import router as memories_router
 from .api.search import router as search_router
@@ -168,7 +170,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
-    
+
     app = FastAPI(
         title="MCP Memory Service",
         description="HTTP REST API and SSE interface for semantic memory storage",
@@ -177,7 +179,25 @@ def create_app() -> FastAPI:
         docs_url="/api/docs",
         redoc_url="/api/redoc"
     )
-    
+
+    # Initialize rate limiter
+    limiter = get_rate_limiter()
+    app.state.limiter = limiter
+
+    # Add rate limit exceeded handler
+    @app.exception_handler(RateLimitExceeded)
+    async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        """Custom handler for rate limit exceeded errors."""
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": "Rate limit exceeded",
+                "message": "Too many requests. Please try again later.",
+                "retry_after": exc.detail
+            },
+            headers={"Retry-After": str(exc.detail)}
+        )
+
     # CORS middleware
     app.add_middleware(
         CORSMiddleware,

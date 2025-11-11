@@ -2063,9 +2063,12 @@ SOLUTIONS:
             logger.error(f"Error counting memories: {str(e)}")
             return 0
 
-    async def get_all_tags_with_counts(self) -> List[Dict[str, Any]]:
+    async def get_all_tags_with_counts(self, start_timestamp: Optional[float] = None) -> List[Dict[str, Any]]:
         """
-        Get all tags with their usage counts.
+        Get all tags with their usage counts, optionally filtered by time period.
+
+        Args:
+            start_timestamp: Optional Unix timestamp (in seconds) to filter memories created after this time
 
         Returns:
             List of dictionaries with 'tag' and 'count' keys, sorted by count descending
@@ -2074,12 +2077,20 @@ SOLUTIONS:
             await self.initialize()
 
             # No explicit transaction needed - SQLite in WAL mode handles this automatically
-            # Get all tags from the database
-            cursor = self.conn.execute('''
-                SELECT tags
-                FROM memories
-                WHERE tags IS NOT NULL AND tags != ''
-            ''')
+            # Get all tags from the database with optional time filtering
+            if start_timestamp is not None:
+                cursor = self.conn.execute('''
+                    SELECT tags
+                    FROM memories
+                    WHERE tags IS NOT NULL AND tags != ''
+                    AND created_at >= ?
+                ''', (start_timestamp,))
+            else:
+                cursor = self.conn.execute('''
+                    SELECT tags
+                    FROM memories
+                    WHERE tags IS NOT NULL AND tags != ''
+                ''')
 
             # Fetch all rows first to avoid holding cursor during processing
             rows = cursor.fetchall()

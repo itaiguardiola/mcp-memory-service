@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from ...storage.base import MemoryStorage
 from ...config import OAUTH_ENABLED
 from ..dependencies import get_storage
+from ..cache import get_query_cache
 
 # OAuth authentication imports (conditional)
 if OAUTH_ENABLED or TYPE_CHECKING:
@@ -603,30 +604,31 @@ async def get_top_tags_report(
         else:  # "all"
             days = None
 
-        # Get tag usage data
+        # Calculate cutoff timestamp if period filtering is requested
+        cutoff_ts = None
+        if days is not None:
+            cutoff_ts = (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
+
+        # Get tag usage data with optional time filtering
         if hasattr(storage, 'get_all_tags_with_counts'):
-            tag_data = await storage.get_all_tags_with_counts()
+            tag_data = await storage.get_all_tags_with_counts(start_timestamp=cutoff_ts)
         else:
             raise HTTPException(status_code=501, detail="Tag analytics not supported by storage backend")
 
-        # Get total memories
+        # Get total memories (within time period if filtered)
         if hasattr(storage, 'get_stats'):
             stats = await storage.get_stats()
-            total_memories = stats.get("total_memories", 0)
+            # Note: total_memories is overall count, not filtered by period
+            # For period-specific totals, we use the sum of tag counts
+            if cutoff_ts is not None:
+                total_memories = sum(tag["count"] for tag in tag_data)
+            else:
+                total_memories = stats.get("total_memories", 0)
         else:
             total_memories = sum(tag["count"] for tag in tag_data)
 
         if total_memories == 0:
             return TopTagsResponse(tags=[], period=period)
-
-        # Filter by time period if needed
-        if days is not None:
-            cutoff_ts = (datetime.now(timezone.utc) - timedelta(days=days)).timestamp()
-            # TODO: CRITICAL - Period filtering not implemented
-            # This endpoint accepts a 'period' parameter (7d, 30d, 90d) but returns all-time data
-            # This is misleading for API consumers who expect filtered results
-            # Implementation requires: storage.get_tags_with_counts(start_timestamp=cutoff_ts)
-            pass  # Currently returns all tags regardless of period
 
         # Sort and limit
         tag_data.sort(key=lambda x: x["count"], reverse=True)
@@ -866,3 +868,38 @@ async def get_storage_stats(
     except Exception as e:
         logger.error(f"Failed to get storage stats: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to get storage stats: {str(e)}")
+
+
+class CacheStats(BaseModel):
+    """Query cache statistics."""
+    enabled: bool
+    max_size: int
+    current_size: int
+    ttl_seconds: int
+    hits: int
+    misses: int
+    total_requests: int
+    hit_rate_percent: float
+    invalidations: int
+    uptime_seconds: float
+
+
+@router.get("/cache-stats", response_model=CacheStats, tags=["analytics"])
+async def get_cache_stats(
+    storage: MemoryStorage = Depends(get_storage),
+    user: AuthenticationResult = Depends(require_read_access) if OAUTH_ENABLED else None
+):
+    """
+    Get query cache performance statistics.
+
+    Provides insights into cache hit rates, size, and effectiveness of query result caching.
+    """
+    try:
+        cache = get_query_cache()
+        stats = cache.get_stats()
+
+        return CacheStats(**stats)
+
+    except Exception as e:
+        logger.error(f"Failed to get cache stats: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve cache statistics")

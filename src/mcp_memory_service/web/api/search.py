@@ -22,8 +22,10 @@ import logging
 from typing import List, Optional, Dict, Any, TYPE_CHECKING
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from ...storage.base import MemoryStorage
 from ...models.memory import Memory, MemoryQueryResult
@@ -32,6 +34,7 @@ from ...utils.time_parser import parse_time_expression
 from ..dependencies import get_storage
 from .memories import MemoryResponse, memory_to_response
 from ..sse import sse_manager, create_search_completed_event
+from ..cache import get_query_cache
 
 # Constants
 _TIME_SEARCH_CANDIDATE_POOL_SIZE = 100  # Number of candidates to retrieve for time filtering (reduced for performance)
@@ -46,6 +49,9 @@ else:
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Initialize rate limiter for search endpoints
+limiter = Limiter(key_func=get_remote_address)
 
 
 # Request Models
@@ -106,7 +112,9 @@ def memory_to_search_result(memory: Memory, reason: str = None) -> SearchResult:
 
 
 @router.post("/search", response_model=SearchResponse, tags=["search"])
+@limiter.limit("30/minute")  # Search operations: 30 per minute
 async def semantic_search(
+    fastapi_request: Request,
     request: SemanticSearchRequest,
     storage: MemoryStorage = Depends(get_storage),
     user: AuthenticationResult = Depends(require_read_access) if OAUTH_ENABLED else None
@@ -119,13 +127,29 @@ async def semantic_search(
     """
     import time
     start_time = time.time()
-    
+
+    # Get query cache
+    cache = get_query_cache()
+
     try:
-        # Perform semantic search using the storage layer
-        query_results = await storage.retrieve(
-            query=request.query,
-            n_results=request.n_results
-        )
+        # Try cache first (only for unfiltered searches)
+        cached_results = None
+        if request.similarity_threshold is None:
+            cached_results = cache.get(request.query, request.n_results, "semantic")
+
+        if cached_results is not None:
+            query_results = cached_results
+            logger.debug(f"Using cached results for query: {request.query[:50]}...")
+        else:
+            # Perform semantic search using the storage layer
+            query_results = await storage.retrieve(
+                query=request.query,
+                n_results=request.n_results
+            )
+
+            # Cache results if no similarity threshold filter
+            if request.similarity_threshold is None:
+                cache.set(request.query, request.n_results, query_results, "semantic")
         
         # Filter by similarity threshold if specified
         if request.similarity_threshold is not None:
@@ -168,7 +192,9 @@ async def semantic_search(
 
 
 @router.post("/search/by-tag", response_model=SearchResponse, tags=["search"])
+@limiter.limit("60/minute")  # Tag search is less expensive: 60 per minute
 async def tag_search(
+    fastapi_request: Request,
     request: TagSearchRequest,
     storage: MemoryStorage = Depends(get_storage),
     user: AuthenticationResult = Depends(require_read_access) if OAUTH_ENABLED else None
