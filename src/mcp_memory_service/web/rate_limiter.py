@@ -35,7 +35,7 @@ def get_rate_limiter() -> Limiter:
     """
     limiter = Limiter(
         key_func=get_remote_address,
-        default_limits=["1000 per hour", "100 per minute"],
+        default_limits=["3600 per hour", "300 per minute"],  # RAG-friendly: 5 req/sec
         storage_uri="memory://",  # In-memory storage for single instance
         strategy="fixed-window",  # Can change to "moving-window" for more accurate limiting
         headers_enabled=True  # Add X-RateLimit-* headers to responses
@@ -45,22 +45,22 @@ def get_rate_limiter() -> Limiter:
 
 # Export commonly used rate limits
 class RateLimits:
-    """Common rate limit configurations for different endpoint types."""
+    """Common rate limit configurations for different endpoint types (optimized for RAG usage)."""
 
     # Authentication endpoints - stricter limits to prevent brute force
-    AUTH = "10 per minute"
+    AUTH = "20 per minute"
 
-    # Search endpoints - moderate limits for expensive operations
-    SEARCH = "30 per minute"
+    # Search endpoints - high limits for RAG retrieval during AI conversations
+    SEARCH = "120 per minute"  # 2 req/sec - suitable for active RAG sessions
 
     # Write operations - moderate limits to prevent spam
-    WRITE = "60 per minute"
+    WRITE = "100 per minute"
 
-    # Read operations - higher limits for less expensive operations
-    READ = "120 per minute"
+    # Read operations - very high limits for RAG memory retrieval
+    READ = "300 per minute"  # 5 req/sec
 
     # Health checks - very high limits for monitoring
-    HEALTH = "300 per minute"
+    HEALTH = "600 per minute"
 
     # Bulk operations - strict limits for resource-intensive operations
-    BULK = "10 per minute"
+    BULK = "30 per minute"

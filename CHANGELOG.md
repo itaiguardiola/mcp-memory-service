@@ -19,10 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - **API Rate Limiting** - Priority Fix #2 (Security)
   - Integrated `slowapi` for intelligent rate limiting on HTTP endpoints
-  - Search endpoints: 30 requests/minute for semantic search, 60/minute for tag search
+  - **RAG-optimized limits**: 120 req/min semantic search (2/sec), 300 req/min tag search (5/sec)
+  - Default limits: 300 req/min (5/sec), 3600 req/hour
   - Custom rate limit exceeded handler with retry-after headers
   - In-memory rate limiting (no Redis required for single-instance deployments)
-  - Protects against brute force attacks and API abuse
+  - Protects against brute force attacks while supporting active RAG retrieval sessions
 
 - **Batch Operations API** - Priority Fix #3 (UX)
   - `/api/manage/batch/delete` - Delete multiple memories by content hash (max 100)

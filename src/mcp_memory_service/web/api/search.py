@@ -112,7 +112,7 @@ def memory_to_search_result(memory: Memory, reason: str = None) -> SearchResult:
 
 
 @router.post("/search", response_model=SearchResponse, tags=["search"])
-@limiter.limit("30/minute")  # Search operations: 30 per minute
+@limiter.limit("120/minute")  # RAG-optimized: 2 req/sec for active AI sessions
 async def semantic_search(
     fastapi_request: Request,
     request: SemanticSearchRequest,
@@ -192,7 +192,7 @@ async def semantic_search(
 
 
 @router.post("/search/by-tag", response_model=SearchResponse, tags=["search"])
-@limiter.limit("60/minute")  # Tag search is less expensive: 60 per minute
+@limiter.limit("300/minute")  # RAG-optimized: 5 req/sec, tag search is lightweight
 async def tag_search(
     fastapi_request: Request,
     request: TagSearchRequest,
